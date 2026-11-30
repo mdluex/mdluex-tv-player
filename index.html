@@ -71,6 +71,19 @@
     send({ ev: 'info', rates: rates, rate: player.getPlaybackRate ? player.getPlaybackRate() : 1, tracks: tracks, captions: captionsLang });
   }
 
+  // after an ad YouTube can leave the real video waiting (cued, unstarted or paused) or say "ended" for the ad itself:
+  // the viewer wants it to play unless they paused it, so start it again
+  var wantPlay = true, kickT = null, sawVideo = false;
+  function kick() {
+    clearTimeout(kickT);
+    kickT = setTimeout(function () {
+      try { var st = player.getPlayerState(); if (wantPlay && st !== 1 && st !== 3) player.playVideo(); } catch (e) {}
+    }, 900);
+  }
+  function realEnd() {
+    try { var d = player.getDuration(), t = player.getCurrentTime(); return d > 0 && t >= d - 3; } catch (e) { return true; }
+  }
+
   function jump() {
     try { var d = player.getDuration(); if (d > 25) player.seekTo(d * (0.1 + Math.random() * 0.75), true); } catch (e) {}
   }
@@ -103,11 +116,14 @@
         },
         onStateChange: function (e) {
           send({ ev: 'state', state: e.data });
+          if (e.data === 1) { sawVideo = true; clearTimeout(kickT); }
           if (e.data === 1 && preview && random && !jumper) { jump(); jumper = setInterval(jump, 12000); }
           if (e.data === 0) {
             if (preview) { if (random) jump(); else player.seekTo(0, true); player.playVideo(); }
-            else send({ ev: 'ended' });
+            else if (realEnd()) send({ ev: 'ended' });
+            else kick();   // the ad ended, not the video
           }
+          if (!preview && (e.data === -1 || e.data === 5 || e.data === 2)) kick();
         },
         onError: function (e) { send({ ev: 'error', code: e.data }); }
       }
@@ -119,9 +135,9 @@
     try { m = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
     if (!m || !m.cmd || !player || !player.getPlayerState) return;
     switch (m.cmd) {
-      case 'play': player.playVideo(); break;
-      case 'pause': player.pauseVideo(); break;
-      case 'toggle': if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo(); break;
+      case 'play': wantPlay = true; player.playVideo(); break;
+      case 'pause': wantPlay = false; player.pauseVideo(); break;
+      case 'toggle': if (player.getPlayerState() === 1) { wantPlay = false; player.pauseVideo(); } else { wantPlay = true; player.playVideo(); } break;
       case 'seek': if (typeof m.t === 'number') player.seekTo(Math.max(0, m.t), true); break;
       case 'mute': player.mute(); break;
       case 'unmute': player.unMute(); break;
