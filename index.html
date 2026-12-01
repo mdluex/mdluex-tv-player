@@ -12,6 +12,9 @@
   #p, #p iframe { position: absolute; left: 0; top: -18vh; width: 100vw; height: 136vh; border: 0; pointer-events: none; }
   /* fit=1 (Shorts / vertical videos): no cropping, the whole video is shown at its real shape */
   body.fit #p, body.fit #p iframe { top: 0; height: 100vh; }
+  /* during an ad: nothing cropped, so YouTube's ad box and its Skip button are on screen and can be clicked
+     (mouse, touch, LG pointer) */
+  body.ad #p, body.ad #p iframe { top: 0; height: 100vh; pointer-events: auto; }
 </style>
 </head>
 <body>
@@ -30,7 +33,8 @@
     q       quality hint: small | medium | large | hd720 | hd1080
 
   Messages to the parent app (JSON strings, src "mdx-yt"):
-    {ev:"ready"} {ev:"state", state} {ev:"time", t, d} {ev:"ended"} {ev:"error", code}
+    {ev:"ready"} {ev:"state", state} {ev:"time", t, d, ad} {ev:"ended"} {ev:"error", code} {ev:"ad", on}
+    During an ad, "time" keeps reporting the real video's last position and length (ad: true).
   Commands accepted from the parent (JSON strings):
     {cmd:"play"} {cmd:"pause"} {cmd:"toggle"} {cmd:"seek", t:seconds} {cmd:"mute"} {cmd:"unmute"}
     {cmd:"rate", r:1.5}  {cmd:"captions", lang:"ar"|null}  {cmd:"info"} -> {ev:"info", rates, rate, tracks, captions}
@@ -71,9 +75,22 @@
     send({ ev: 'info', rates: rates, rate: player.getPlaybackRate ? player.getPlaybackRate() : 1, tracks: tracks, captions: captionsLang });
   }
 
+  /* Ads. The IFrame API has no ad event, but during an ad getDuration()/getCurrentTime() describe the ad.
+     The real video's length is known before it (and is the longest seen), so a different, shorter length = an ad. */
+  var mainDur = 0, lastMain = start, adOn = false;
+  function dur() { try { return player.getDuration() || 0; } catch (e) { return 0; } }
+  function cur() { try { return player.getCurrentTime() || 0; } catch (e) { return 0; } }
+  function isAd() { var d = dur(); return !!(mainDur && d && d < mainDur - 2); }
+  function setAd(on) {
+    if (on === adOn) return;
+    adOn = on;
+    document.body.classList.toggle('ad', on);
+    send({ ev: 'ad', on: on });
+  }
+
   // after an ad YouTube can leave the real video waiting (cued, unstarted or paused) or say "ended" for the ad itself:
-  // the viewer wants it to play unless they paused it, so start it again
-  var wantPlay = true, kickT = null, sawVideo = false;
+  // the viewer wants it to play unless they paused it, so start it again — harder each time it doesn't
+  var wantPlay = true, kickT = null, sawVideo = false, stuck = 0, dog = null;
   function kick() {
     clearTimeout(kickT);
     kickT = setTimeout(function () {
@@ -81,7 +98,22 @@
     }, 900);
   }
   function realEnd() {
-    try { var d = player.getDuration(), t = player.getCurrentTime(); return d > 0 && t >= d - 3; } catch (e) { return true; }
+    var d = mainDur || dur();
+    return d > 0 && !isAd() && Math.max(lastMain, cur()) >= d - 3;
+  }
+  function watchdog() {
+    clearInterval(dog);
+    dog = setInterval(function () {
+      var st; try { st = player.getPlayerState(); } catch (e) { return; }
+      if (!wantPlay || st === 1 || st === 3 || (st === 0 && realEnd())) { stuck = 0; return; }
+      stuck++;
+      try {
+        if (stuck === 3) player.playVideo();
+        // played without sound first: always allowed; the sound comes back a moment later
+        if (stuck === 6) { player.mute(); player.playVideo(); setTimeout(function () { try { player.unMute(); } catch (e) {} }, 900); }
+        if (stuck === 10) { stuck = 0; player.loadVideoById({ videoId: vid, startSeconds: Math.floor(lastMain) }); }
+      } catch (e) {}
+    }, 1000);
   }
 
   function jump() {
@@ -99,7 +131,9 @@
         onReady: function () {
           if (preview) player.mute();
           if (quality) { try { player.setPlaybackQuality(quality); } catch (e) {} }
+          mainDur = dur();
           player.playVideo();
+          if (!preview) watchdog();
           if (!preview) {
             // load the captions module briefly to learn which subtitle languages exist, then hide them
             try { player.loadModule('captions'); } catch (e) {}
@@ -111,7 +145,13 @@
           send({ ev: 'ready' });
           clearInterval(tick);
           tick = setInterval(function () {
-            try { send({ ev: 'time', t: player.getCurrentTime(), d: player.getDuration() }); } catch (e) {}
+            var ad = !preview && isAd();
+            if (!preview) setAd(ad);
+            if (ad) { send({ ev: 'time', t: lastMain, d: mainDur, ad: true }); return; }
+            var d = dur(), t = cur();
+            if (d > mainDur) mainDur = d;
+            if (player.getPlayerState && player.getPlayerState() === 1) lastMain = t;
+            send({ ev: 'time', t: t, d: d });
           }, 500);
         },
         onStateChange: function (e) {
@@ -120,7 +160,7 @@
           if (e.data === 1 && preview && random && !jumper) { jump(); jumper = setInterval(jump, 12000); }
           if (e.data === 0) {
             if (preview) { if (random) jump(); else player.seekTo(0, true); player.playVideo(); }
-            else if (realEnd()) send({ ev: 'ended' });
+            else if (realEnd()) { wantPlay = false; send({ ev: 'ended' }); }
             else kick();   // the ad ended, not the video
           }
           if (!preview && (e.data === -1 || e.data === 5 || e.data === 2)) kick();
@@ -138,7 +178,7 @@
       case 'play': wantPlay = true; player.playVideo(); break;
       case 'pause': wantPlay = false; player.pauseVideo(); break;
       case 'toggle': if (player.getPlayerState() === 1) { wantPlay = false; player.pauseVideo(); } else { wantPlay = true; player.playVideo(); } break;
-      case 'seek': if (typeof m.t === 'number') player.seekTo(Math.max(0, m.t), true); break;
+      case 'seek': if (typeof m.t === 'number' && !adOn) { lastMain = Math.max(0, m.t); player.seekTo(lastMain, true); } break;
       case 'mute': player.mute(); break;
       case 'unmute': player.unMute(); break;
       case 'rate': if (typeof m.r === 'number') player.setPlaybackRate(m.r); break;
