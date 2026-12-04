@@ -25,7 +25,7 @@
 </head>
 <body>
 <div id="p"></div>
-<div id="adc"><div><i></i><span id="adt">Your video starts after the ad</span></div></div>
+<div id="adc"><div><i></i><span id="adt">Getting your video ready…</span></div></div>
 <script>
 /*
   Mdluex TV Player - hosts the YouTube player on a real web address so YouTube allows playback
@@ -63,7 +63,7 @@
   if (q.fit === '1') document.body.className = 'fit';
   // the ad screen in the app's language (lang=ar|en from the app; older apps don't send it: the device's language)
   var lang = (q.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
-  if (lang === 'ar') { var adt = document.getElementById('adt'); adt.textContent = 'الفيديو يبدأ بعد الإعلان'; adt.dir = 'rtl'; }
+  if (lang === 'ar') { var adt = document.getElementById('adt'); adt.textContent = 'جاري تجهيز الفيديو…'; adt.dir = 'rtl'; }
   var player = null, tick = null, jumper = null;
 
   function send(o) {
