@@ -25,7 +25,7 @@
 </head>
 <body>
 <div id="p"></div>
-<div id="adc"><div><i></i>Your video starts after the ad<small dir="rtl">الفيديو يبدأ بعد الإعلان</small></div></div>
+<div id="adc"><div><i></i><span id="adt">Your video starts after the ad</span></div></div>
 <script>
 /*
   Mdluex TV Player - hosts the YouTube player on a real web address so YouTube allows playback
@@ -38,6 +38,7 @@
     random  1 = in preview, jump to a random moment every 12 seconds
     fit     1 = show the whole video uncropped (Shorts / vertical videos)
     q       quality hint: small | medium | large | hd720 | hd1080
+    lang    language of the page's own texts: ar | en (default: the device's language)
 
   Messages to the parent app (JSON strings, src "mdx-yt"):
     {ev:"ready"} {ev:"state", state} {ev:"time", t, d, ad} {ev:"ended"} {ev:"error", code} {ev:"ad", on}
@@ -60,6 +61,9 @@
   var start = Math.max(0, parseInt(q.start || '0', 10) || 0);
   var quality = /^(small|medium|large|hd720|hd1080)$/.test(q.q || '') ? q.q : null;   // hint to keep TV decoding light
   if (q.fit === '1') document.body.className = 'fit';
+  // the ad screen in the app's language (lang=ar|en from the app; older apps don't send it: the device's language)
+  var lang = (q.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+  if (lang === 'ar') { var adt = document.getElementById('adt'); adt.textContent = 'الفيديو يبدأ بعد الإعلان'; adt.dir = 'rtl'; }
   var player = null, tick = null, jumper = null;
 
   function send(o) {
