@@ -44,7 +44,7 @@
     During an ad the page covers it with its own screen and mutes it; "time" keeps reporting the real video's last position and length (ad: true); during an ad before
     the video has played at all, the ad's own position (and d: 0).
   Commands accepted from the parent (JSON strings):
-    {cmd:"play"} {cmd:"pause"} {cmd:"toggle"} {cmd:"seek", t:seconds} {cmd:"mute"} {cmd:"unmute"}
+    {cmd:"play"} {cmd:"pause"} {cmd:"toggle"} {cmd:"seek", t:seconds} {cmd:"mute"} {cmd:"unmute"} {cmd:"volume", v:0-100}
     {cmd:"rate", r:1.5}  {cmd:"captions", lang:"ar"|null}  {cmd:"info"} -> {ev:"info", rates, rate, tracks, captions}
 */
 (function () {
@@ -214,6 +214,7 @@
       case 'seek': if (typeof m.t === 'number' && !adOn) { lastMain = Math.max(0, m.t); player.seekTo(lastMain, true); } break;
       case 'mute': mutedByAd = false; player.mute(); break;
       case 'unmute': if (adOn) mutedByAd = true; else player.unMute(); break;   // during an ad: sound with the video
+      case 'volume': if (typeof m.v === 'number') player.setVolume(Math.max(0, Math.min(100, m.v))); break;
       case 'rate': if (typeof m.r === 'number') player.setPlaybackRate(m.r); break;
       case 'captions':
         if (m.lang) { player.loadModule('captions'); player.setOption('captions', 'track', { languageCode: m.lang }); captionsLang = m.lang; }
