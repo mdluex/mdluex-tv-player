@@ -12,13 +12,20 @@
   #p, #p iframe { position: absolute; left: 0; top: -18vh; width: 100vw; height: 136vh; border: 0; pointer-events: none; }
   /* fit=1 (Shorts / vertical videos): no cropping, the whole video is shown at its real shape */
   body.fit #p, body.fit #p iframe { top: 0; height: 100vh; }
-  /* during an ad: nothing cropped, so YouTube's ad box and its Skip button are on screen and can be clicked
-     (mouse, touch, LG pointer) */
-  body.ad #p, body.ad #p iframe { top: 0; height: 100vh; pointer-events: auto; }
+  /* during an ad: a screen of our own covers it (the ad itself is muted) until the video starts */
+  #adc { display: none; position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 2; background: #000;
+    color: #fff; font: 600 3.4vh/1.6 "Segoe UI", Roboto, Arial, sans-serif; text-align: center; }
+  body.ad #adc { display: block; }
+  #adc div { position: absolute; left: 0; right: 0; top: 50%; margin-top: -9vh; }
+  #adc i { display: block; width: 6vh; height: 6vh; margin: 0 auto 3vh; border-radius: 50%;
+    border: .6vh solid rgba(255,255,255,.2); border-top-color: #e50914; animation: spin 1s linear infinite; }
+  #adc small { display: block; color: rgba(255,255,255,.6); font-weight: 400; font-size: 2.6vh; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
 <div id="p"></div>
+<div id="adc"><div><i></i>Your video starts after the ad<small dir="rtl">الفيديو يبدأ بعد الإعلان</small></div></div>
 <script>
 /*
   Mdluex TV Player - hosts the YouTube player on a real web address so YouTube allows playback
@@ -34,7 +41,7 @@
 
   Messages to the parent app (JSON strings, src "mdx-yt"):
     {ev:"ready"} {ev:"state", state} {ev:"time", t, d, ad} {ev:"ended"} {ev:"error", code} {ev:"ad", on}
-    During an ad, "time" keeps reporting the real video's last position and length (ad: true); during an ad before
+    During an ad the page covers it with its own screen and mutes it; "time" keeps reporting the real video's last position and length (ad: true); during an ad before
     the video has played at all, the ad's own position (and d: 0).
   Commands accepted from the parent (JSON strings):
     {cmd:"play"} {cmd:"pause"} {cmd:"toggle"} {cmd:"seek", t:seconds} {cmd:"mute"} {cmd:"unmute"}
@@ -92,16 +99,23 @@
   }
   // (a live stream's length wobbles by a few seconds as it goes: only a clearly shorter length is an ad)
   function isAd() { var d = dur(); return !!((mainDur && d && d < mainDur - 2 && d < mainDur * 0.9) || (!d && moving)); }
+  /* An ad can't be skipped from outside YouTube's player, so it is kept out of the way: hidden behind a "your video
+     starts after the ad" screen and muted; the sound comes back with the video (unless the viewer had muted it). */
+  var mutedByAd = false;
   function setAd(on) {
     if (on === adOn) return;
     adOn = on;
     document.body.classList.toggle('ad', on);
+    try {
+      if (on && !player.isMuted()) { player.mute(); mutedByAd = true; }
+      if (!on && mutedByAd) { mutedByAd = false; player.unMute(); }
+    } catch (e) {}
     send({ ev: 'ad', on: on });
   }
 
   // after an ad YouTube can leave the real video waiting (cued, unstarted or paused) or say "ended" for the ad itself:
   // the viewer wants it to play unless they paused it, so start it again — harder each time it doesn't
-  var wantPlay = true, kickT = null, sawVideo = false, stuck = 0, dog = null;
+  var wantPlay = true, kickT = null, sawVideo = false, stuck = 0, dog = null, reloaded = false;
   function kick() {
     clearTimeout(kickT);
     kickT = setTimeout(function () {
@@ -122,10 +136,12 @@
       if (!wantPlay || adOn || moving || st === 1 || st === 3 || (st === 0 && realEnd())) { stuck = 0; return; }
       stuck++;
       try {
-        if (stuck === 3) player.playVideo();
+        if (stuck === 3 || stuck === 12) player.playVideo();
         // played without sound first: always allowed; the sound comes back a moment later
-        if (stuck === 6) { player.mute(); player.playVideo(); setTimeout(function () { try { player.unMute(); } catch (e) {} }, 900); }
-        if (stuck === 10) { stuck = 0; player.loadVideoById({ videoId: vid, startSeconds: Math.floor(lastMain) }); }
+        if (stuck === 6) { player.mute(); player.playVideo(); setTimeout(function () { try { if (!adOn) player.unMute(); } catch (e) {} }, 900); }
+        // reloading starts a new ad, and some TVs report an ad as a video that isn't moving: only after a long wait,
+        // and only once (a quick reload here is what made ads repeat forever)
+        if (stuck === 45 && !reloaded) { reloaded = true; stuck = 0; player.loadVideoById({ videoId: vid, startSeconds: Math.floor(lastMain) }); }
       } catch (e) {}
     }, 1000);
   }
@@ -196,8 +212,8 @@
       case 'pause': wantPlay = false; player.pauseVideo(); break;
       case 'toggle': if (player.getPlayerState() === 1) { wantPlay = false; player.pauseVideo(); } else { wantPlay = true; player.playVideo(); } break;
       case 'seek': if (typeof m.t === 'number' && !adOn) { lastMain = Math.max(0, m.t); player.seekTo(lastMain, true); } break;
-      case 'mute': player.mute(); break;
-      case 'unmute': player.unMute(); break;
+      case 'mute': mutedByAd = false; player.mute(); break;
+      case 'unmute': if (adOn) mutedByAd = true; else player.unMute(); break;   // during an ad: sound with the video
       case 'rate': if (typeof m.r === 'number') player.setPlaybackRate(m.r); break;
       case 'captions':
         if (m.lang) { player.loadModule('captions'); player.setOption('captions', 'track', { languageCode: m.lang }); captionsLang = m.lang; }
