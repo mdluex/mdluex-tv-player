@@ -98,7 +98,12 @@
     return t;
   }
   // (a live stream's length wobbles by a few seconds as it goes: only a clearly shorter length is an ad)
-  function isAd() { var d = dur(); return !!((mainDur && d && d < mainDur - 2 && d < mainDur * 0.9) || (!d && moving)); }
+  // and (seen in the Windows app and the TV browsers): all through an ad the state stays "unstarted" (-1) while the
+  // clock moves — a real video that moves always reports "playing"
+  function isAd() {
+    var d = dur(), st; try { st = player.getPlayerState(); } catch (e) { st = 1; }
+    return !!((mainDur && d && d < mainDur - 2 && d < mainDur * 0.9) || (!d && moving) || (st === -1 && moving));
+  }
   /* An ad can't be skipped from outside YouTube's player, so it is kept out of the way: hidden behind a "your video
      starts after the ad" screen and muted; the sound comes back with the video (unless the viewer had muted it). */
   var mutedByAd = false;
